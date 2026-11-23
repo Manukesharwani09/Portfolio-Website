@@ -240,6 +240,20 @@ const devlogs: Record<string, any> = {
 - **Investments service changes:** a failed investment can now move into refund, and status changes made by recon can skip customer notifications, so customers don't get confusing failed-then-refunded messages.
 - **One-off data cleanup:** closed old reconciliation refunds through the same refund code instead of raw updates, fixed lagging investment statuses, and linked refunds to the inventory correction. The cleanup runs on an admin endpoint instead of at startup.`,
       },
+      {
+        icon: 'lightbulb',
+        title: 'Bond SIP — Designing Monthly Bond Investing on UPI Autopay',
+        content: `**Problem:** Customers could only buy bonds one order at a time. Product wanted a SIP: pick a theme once, authorise a UPI autopay mandate, and get bonds bought automatically every month. That touches payments, inventory, pricing, settlement, notifications and the app, across several services, so the details had to be agreed before any code was written.
+
+**What I built (in progress):** The low-level design for the whole feature, written as a set of design docs that the build plan now follows. Each one ends with the open questions for product.
+
+- **Payments and mandates:** how a SIP is set up with its first payment, how the monthly charge is raised, how payment-provider webhooks are received and verified, and a mandate status model mapped to the provider's documented states.
+- **Setup:** issuer rules for each theme (only issuers that are live on the platform, pick one or two), the checks run before a SIP is created, and every setup state and result the app can see.
+- **Monthly instalment:** inventory is frozen a few days before the charge, the checks that run before charging, the trade type and settlement date (the same rules as normal investments, so no SIP-only exceptions), and rotation between issuers from month to month.
+- **Cancel, strikes and re-authorise:** a customer cancel carries the reason picked in the app, failed months count as strikes (three in a row ends the SIP), a mandate can be re-authorised, and each step lists the service calls it makes.
+- **App and web contract:** plain versioned endpoints shared by app, mobile web and web, built from the design screens: setup first, then managing a live SIP. Every case has a sample request, status and full response, so frontend work can start before the backend is ready.
+- Agreed the engineering choices up front with the team (money and id formats, retry behaviour, what happens when the mandate is inactive or the charge window is missed), so the build can go service by service with one release branch per repo.`,
+      },
     ],
     tech: ['Go', 'Gin', 'GORM', 'PostgreSQL', 'Redis', 'Java', 'Spring Boot', 'React', 'TypeScript', 'Next.js', 'AWS S3', 'REST APIs', 'Multi-service Architecture'],
     learnings: [
