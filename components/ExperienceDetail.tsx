@@ -241,18 +241,79 @@ const devlogs: Record<string, any> = {
 - **One-off data cleanup:** closed old reconciliation refunds through the same refund code instead of raw updates, fixed lagging investment statuses, and linked refunds to the inventory correction. The cleanup runs on an admin endpoint instead of at startup.`,
       },
       {
+        icon: 'database',
+        title: 'Payment Links — Separating the Gateway Order ID from the Link ID',
+        content: `**Problem:** Payment links reused the internal payment ID as the gateway's link ID, and the gateway's real order ID was never stored. Settlement marking sent the wrong identifier, settlement recon could never match link payments, and a missed webhook could leave an already-paid link stuck as pending.
+
+**What I built:** Separate, stored identifiers for every payment, with a backfill of existing rows and recon fixes for link payments.
+
+- Each payment now stores its own link ID and gateway order ID. The gateway cannot accept an order ID when a link is created, so the real order ID is resolved and saved after the customer pays.
+- Backfilled existing rows from the data shapes actually found in the database. Links that expired unpaid are deliberately left without an order ID, so they can't be mistaken for one.
+- Webhooks look up payments by the new IDs first and fall back to the old ID, so the change can ship before the upstream service is updated.
+- Recon checks pending links regardless of their expiry window, and finalises links that expired unpaid instead of retrying them forever.`,
+      },
+      {
+        icon: 'wrench',
+        title: 'Revenue Netting — Pricing the Legs an Investment Actually Holds',
+        content: `**Problem:** Revenue came out as roughly one full unit price of loss on about 750 investments on a single bond, and the bond's total showed a crore-level negative. After a vendor transfer, an investment carried two blocked-inventory rows, and the vendor cost was counted twice, wiping out the trade's real spread.
+
+**What I built:** Revenue now prices only the inventory legs an investment still holds, using the same netting rules the rest of the platform already uses.
+
+- The inventory ledger is append-only, so transfers and releases add rows instead of changing old ones. The revenue path was the only consumer that summed every raw blocked row.
+- Investments with a single blocked row return byte-identical numbers, so the healthy population is untouched. Only the double-counted investments change.
+- Checked against a production-shaped slice by replaying the real cashflow engine: the old formula reproduced the stored negative figures exactly, and the fix removes the phantom leg.
+- The backfill is targeted at the wrong rows only (negative or multi-row investments), never a blanket recompute, because the buyer leg still depends on today's platform yield.
+- A follow-up data issue remains: some held batches were created with a zero buy yield, so their revenue reads near zero until the cost basis is corrected.`,
+      },
+      {
+        icon: 'shield',
+        title: 'Vendor Offer Expiry Sync — Keeping Cached Expiries Current',
+        content: `**Problem:** A vendor extended the pending expiry of its offers from 7 to 14 days and applied it to offers that already existed. Our inventory expiry had been cached once at creation and never refreshed, so about 20 offers were still pending with the vendor after we had already marked their inventory as expired.
+
+**What I built:** One expiry rule derived from the vendor's live expiry date, a daily sync that refreshes cached expiries, and a live guard on every purchase.
+
+- The last usable investment time is derived from the vendor's pending expiry, reusing the existing cutoff, weekend, holiday and record-date logic. No fixed 7, 14 or 20-day windows are assumed.
+- A daily job runs five minutes before the 2pm IST cutoff, refreshes the cached expiry and the matching platform config, and isolates failures per offer so one vendor error doesn't fail the run.
+- The purchase path recomputes the cutoff from the live vendor value, so a stale cache can never allow a late purchase, even between syncs.
+- Runs are idempotent: a second run changes nothing. The one-off backfill runs through the endpoint, not direct SQL.
+- Verified against a local database with the vendor calls stubbed: 105 expiry-day checks with zero mismatches, and the sync matched the model on every seeded case.`,
+      },
+      {
+        icon: 'zap',
+        title: 'Inventory Price/Yield Lock — Single Anchor and Daily Reprice',
+        content: `**Problem:** Inventory was created from a set of hand-entered monetary fields that had to agree with each other, and the derived values were never re-marked as the date moved on.
+
+**What I built:** Each inventory row is locked to one economic anchor, either buy yield or clean price. The existing cashflow engine calculates everything else.
+
+- A locked-on setting records which anchor a row uses. The anchor is fixed after creation, and the engine derives the other side, accrued interest and considerations from it.
+- A daily cron re-marks live, non-expired inventory to today while keeping each row's anchor fixed. Own-book inventory is excluded, so its cost basis and realised profit stay pinned to the purchase date.
+- Creation checks the purchase date against the bond's valid trade dates before pricing.
+- The admin dashboard gets an anchor selector with one conditional field, and a Locked On column in the inventory table.`,
+      },
+      {
         icon: 'lightbulb',
-        title: 'Bond SIP — Designing Monthly Bond Investing on UPI Autopay',
+        title: 'Quote Receipts to Sellers on Order Placement',
+        content: `**Problem:** Sellers had no automatic copy of their quote receipt when an order was placed against them.
+
+**What I built:** When an order reaches the placed status, the system generates the quote receipt PDF and emails it to the seller.
+
+- The seller's email is read from the seller contacts, using the default contact first and then any other contact with an email. If no email exists, nothing is generated or sent.
+- The email runs after the database commit and is best-effort, so an email or PDF failure never blocks order placement.
+- The greeting uses the seller's registered name, and the email template is configurable per environment.`,
+      },
+      {
+        icon: 'lightbulb',
+        title: 'Bond SIP — Monthly Bond Investing on UPI Autopay (Design → Build)',
         content: `**Problem:** Customers could only buy bonds one order at a time. Product wanted a SIP: pick a theme once, authorise a UPI autopay mandate, and get bonds bought automatically every month. That touches payments, inventory, pricing, settlement, notifications and the app, across several services, so the details had to be agreed before any code was written.
 
-**What I built (in progress):** The low-level design for the whole feature, written as a set of design docs that the build plan now follows. Each one ends with the open questions for product.
+**What I built (in progress):** The low-level design came first, as a set of design docs that each end with open questions for product. The build now follows those docs, service by service, with one release branch per repo.
 
-- **Payments and mandates:** how a SIP is set up with its first payment, how the monthly charge is raised, how payment-provider webhooks are received and verified, and a mandate status model mapped to the provider's documented states.
-- **Setup:** issuer rules for each theme (only issuers that are live on the platform, pick one or two), the checks run before a SIP is created, and every setup state and result the app can see.
-- **Monthly instalment:** inventory is frozen a few days before the charge, the checks that run before charging, the trade type and settlement date (the same rules as normal investments, so no SIP-only exceptions), and rotation between issuers from month to month.
-- **Cancel, strikes and re-authorise:** a customer cancel carries the reason picked in the app, failed months count as strikes (three in a row ends the SIP), a mandate can be re-authorised, and each step lists the service calls it makes.
-- **App and web contract:** plain versioned endpoints shared by app, mobile web and web, built from the design screens: setup first, then managing a live SIP. Every case has a sample request, status and full response, so frontend work can start before the backend is ready.
-- Agreed the engineering choices up front with the team (money and id formats, retry behaviour, what happens when the mandate is inactive or the charge window is missed), so the build can go service by service with one release branch per repo.`,
+- **Design:** how a SIP is set up with its first payment, issuer rules for each theme, the monthly instalment flow (inventory freeze, pre-charge checks, settlement dates), cancel, strikes and re-authorisation, and a versioned app and web contract with a sample request and response for every case.
+- **Payments and mandates:** UPI AutoPay mandates and monthly charges on the payment gateway, verified subscription webhooks, and a mandate status model mapped to the provider's states.
+- **Charge reliability:** a mandate reconciliation job that raises an alert for any charge missing its pre-debit notice, retry-window handling for charges, and an end-of-day close for charges that never complete.
+- **Refunds and reads:** refund status tracked on each SIP payment, and order read endpoints that list SIP payments with their orders.
+- **Ops and comms:** ops tools, SIP email templates, and analytics events sent to the engagement platform.
+- Agreed the engineering choices up front with the team (money and ID formats, retry behaviour, what happens when a mandate is inactive or a charge window is missed).`,
       },
     ],
     tech: ['Go', 'Gin', 'GORM', 'PostgreSQL', 'Redis', 'Java', 'Spring Boot', 'React', 'TypeScript', 'Next.js', 'AWS S3', 'REST APIs', 'Multi-service Architecture'],
