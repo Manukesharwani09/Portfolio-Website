@@ -309,11 +309,38 @@ const devlogs: Record<string, any> = {
 **What I built (in progress):** The low-level design came first, as a set of design docs that each end with open questions for product. The build now follows those docs, service by service, with one release branch per repo.
 
 - **Design:** how a SIP is set up with its first payment, issuer rules for each theme, the monthly instalment flow (inventory freeze, pre-charge checks, settlement dates), cancel, strikes and re-authorisation, and a versioned app and web contract with a sample request and response for every case.
-- **Payments and mandates:** UPI AutoPay mandates and monthly charges on the payment gateway, verified subscription webhooks, and a mandate status model mapped to the provider's states.
+- **Payments and mandates:** UPI AutoPay mandates and monthly charges on the payment gateway, verified subscription webhooks, and a mandate status model mapped to the provider's states. Every mandate call stores the exact request sent and the response returned, for audit, and SIP payments are matched by the gateway's payment id.
 - **Charge reliability:** a mandate reconciliation job that raises an alert for any charge missing its pre-debit notice, retry-window handling for charges, and an end-of-day close for charges that never complete.
+- **Live issuer cache:** issuer prices for each theme are held in Redis with a 48-hour TTL. Theme and issuer pages read the cache, a cron endpoint runs a full sync, and a listener on platform-config changes refreshes the affected issuer. The setup flow prices only the held issuer live, and a missed cache entry is filled on demand.
 - **Refunds and reads:** refund status tracked on each SIP payment, and order read endpoints that list SIP payments with their orders.
-- **Ops and comms:** ops tools, SIP email templates, and analytics events sent to the engagement platform.
+- **Ops and comms:** ops tools, SIP email templates with app deeplinks and the customer's first name, analytics events sent to the engagement platform, and the pre-debit notice and instalment order sheet sent from 09:00 IST.
 - Agreed the engineering choices up front with the team (money and ID formats, retry behaviour, what happens when a mandate is inactive or a charge window is missed).`,
+      },
+      {
+        icon: 'wrench',
+        title: 'Financial Report Zip — Delegated to Laser',
+        content: `**Problem:** Downloading a zip of all financial reports made every file travel laser → S3 → presigned URL → horizon → zip → S3 again, so horizon moved bytes it never needed to touch.
+
+**What I built:** Horizon now sends the report ids to a new zip endpoint in laser, which builds and stores the zip itself and returns the link. The endpoint's request and response contract is unchanged, so callers need no changes.
+
+- Each file is sent with its report id and link; laser prefers the id and falls back to the link only when the id is missing.
+- The 23-hour zip cache stays in horizon, so cache eviction on user data changes keeps working without new cross-service calls.
+- Cached zips store the bucket and object key, and entries written by the old code are rebuilt once instead of erroring.
+- Verified cold and cached requests, single-report and all-report zips, and checked in the database that every report id resolved to a stored file.`,
+      },
+      {
+        icon: 'database',
+        title: 'Early Redemption Run — Retired Bond Settled in One Audited Migration',
+        content: `**Problem:** An issuer redeemed a bond in full well before its 2028 maturity. The platform still showed it as live, kept a 2028 payout schedule with pending future payouts, and projected returns that were overstated for every holder.
+
+**What I built:** A guarded, one-off migration in the investments service (Horizon), run through an admin endpoint rather than at startup. It moves the bond's schedule, status and ledger to the redeemed state in a single transaction. No money moves, because the issuer had already credited investors.
+
+- Replaces the cash-flow schedule with the post-redemption one, sets the bond to matured, and moves every investment to the redemption date.
+- Adds one completed redemption payout per successful investment, and soft-deletes the future pending payouts so return calculations skip them while the rows stay for audit.
+- Rebases expected returns on the actual ledger and soft-deletes reminders for payouts that no longer exist.
+- Dry-run mode returns the same log lines the real run would produce. An advisory lock stops two pods from applying it together, and a rerun is skipped once it has completed.
+- Validation runs inside the transaction and rolls everything back on any mismatch, so a failed check leaves the database untouched.
+- Schedule rules are pinned by unit tests against the issuer's letter, and the full run was rehearsed on a local copy of production rows, including dry run, apply, rerun, and a deliberately broken ledger that rolled back.`,
       },
     ],
     tech: ['Go', 'Gin', 'GORM', 'PostgreSQL', 'Redis', 'Java', 'Spring Boot', 'React', 'TypeScript', 'Next.js', 'AWS S3', 'REST APIs', 'Multi-service Architecture'],
